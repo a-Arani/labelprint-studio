@@ -52,7 +52,7 @@ export class Editor {
     window.addEventListener('pointerup', (e) => this.onUp(e));
     ws.addEventListener('dblclick', (e) => this.onDbl(e));
     ws.addEventListener('wheel', (e) => {
-      if (!e.ctrlKey) return;
+      if (!e.ctrlKey && !e.metaKey) return;
       e.preventDefault();
       this.setZoom(S.zoom * (e.deltaY < 0 ? 1.12 : 1 / 1.12), e);
     }, { passive: false });
@@ -332,7 +332,7 @@ export class Editor {
       this.drag = { kind: S.tool === 'pen' ? 'pen' : 'create', tool: S.tool, start: p, pts: [p], moved: false };
     } else if (node) {
       const id = node.dataset.id;
-      if (ev.shiftKey || ev.ctrlKey) {
+      if (ev.shiftKey || ev.ctrlKey || ev.metaKey) {
         select(S.sel.includes(id) ? S.sel.filter((x) => x !== id) : [...S.sel, id]);
         return;
       }

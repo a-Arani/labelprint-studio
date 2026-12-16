@@ -4,6 +4,9 @@
     python run.py --server     server only (development)
     python run.py --stop       stop every running part of the app (any installation), e.g. before deleting its folder
     python run.py --port 8804 --data D:\\labels    custom port and data folder
+
+Works on Windows, macOS and Linux. The app window is Microsoft Edge, Google Chrome (or another Chromium browser)
+in app mode; without one, the default browser opens the app.
 """
 import json
 import os
@@ -34,11 +37,28 @@ def _arg(name: str, default: str) -> str:
     return os.environ.get("LABEL_" + name.strip("-").upper(), default)
 
 
+IS_WIN = sys.platform == "win32"
+IS_MAC = sys.platform == "darwin"
+
+
+def user_dir() -> Path:
+    """The per-user folder of the app: %LOCALAPPDATA%\\LabelPrintStudio on Windows,
+    ~/Library/Application Support/LabelPrintStudio on macOS, ~/.local/share/LabelPrintStudio on Linux."""
+    if IS_WIN:
+        return Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / meta.APP_ID
+    if IS_MAC:
+        return Path.home() / "Library" / "Application Support" / meta.APP_ID
+    return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / meta.APP_ID
+
+
 def data_dir() -> Path:
-    """`data` next to the app (portable); %LOCALAPPDATA%\\LabelPrintStudio if that folder is read-only."""
+    """`data` next to the app (portable); the per-user folder if that folder is read-only, or inside a macOS .app
+    (an app bundle is replaced whole on every update, so labels must not live in it)."""
     explicit = _arg("--data", "")
     if explicit:
         return Path(explicit)
+    if ".app/Contents/" in str(ROOT):
+        return user_dir() / "data"
     local = ROOT / "data"
     try:
         local.mkdir(exist_ok=True)
@@ -47,7 +67,7 @@ def data_dir() -> Path:
         probe.unlink()
         return local
     except OSError:
-        return Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / meta.APP_ID
+        return user_dir()
 
 
 def health(port: int) -> dict | None:
@@ -63,20 +83,33 @@ def profile_dir() -> Path:
     explicit = _arg("--profile", "")
     if explicit:
         return Path(explicit)
-    return Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / meta.APP_ID / "browser"
+    return user_dir() / "browser"
+
+
+def browser_candidates() -> list[str]:
+    """Chromium browsers that can open the app in its own window, most preferred first."""
+    if IS_WIN:
+        return [
+            os.path.expandvars(r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe"),
+            os.path.expandvars(r"%ProgramFiles%\Microsoft\Edge\Application\msedge.exe"),
+            os.path.expandvars(r"%ProgramFiles%\Google\Chrome\Application\chrome.exe"),
+            os.path.expandvars(r"%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe"),
+            os.path.expandvars(r"%LocalAppData%\Google\Chrome\Application\chrome.exe"),
+            shutil.which("msedge") or "",
+            shutil.which("chrome") or "",
+        ]
+    if IS_MAC:
+        apps = [("Google Chrome", "Google Chrome"), ("Microsoft Edge", "Microsoft Edge"),
+                ("Chromium", "Chromium"), ("Brave Browser", "Brave Browser")]
+        return [str(base / f"{app}.app" / "Contents" / "MacOS" / exe)
+                for app, exe in apps for base in (Path("/Applications"), Path.home() / "Applications")]
+    return [shutil.which(n) or "" for n in ("google-chrome", "google-chrome-stable", "microsoft-edge",
+                                             "chromium", "chromium-browser", "brave-browser")]
 
 
 def open_window(url: str):
     """A separate app window (Edge or Chrome in --app mode), returned as its process; otherwise the default browser."""
-    candidates = [
-        os.path.expandvars(r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe"),
-        os.path.expandvars(r"%ProgramFiles%\Microsoft\Edge\Application\msedge.exe"),
-        os.path.expandvars(r"%ProgramFiles%\Google\Chrome\Application\chrome.exe"),
-        os.path.expandvars(r"%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe"),
-        os.path.expandvars(r"%LocalAppData%\Google\Chrome\Application\chrome.exe"),
-        shutil.which("msedge") or "",
-        shutil.which("chrome") or "",
-    ]
+    candidates = browser_candidates()
     profile = profile_dir()
     profile.mkdir(parents=True, exist_ok=True)
     for exe in candidates:

@@ -6,6 +6,7 @@ import json
 import mimetypes
 import os
 import platform
+import subprocess
 import sys
 import threading
 import time
@@ -225,7 +226,7 @@ class App:
             return {"path": str(p)}
         if path == "/api/diagnostics":
             p = backup.diagnostics(self.data_dir, VERSION, hist, {"printers": printing.list_printers()})
-            os.startfile(str(p.parent))
+            open_folder(p.parent)
             return {"path": str(p)}
         if path == "/api/open-data":
             sub = body.get("sub", "")
@@ -233,9 +234,21 @@ class App:
                 return None
             d = self.data_dir / sub
             d.mkdir(parents=True, exist_ok=True)
-            os.startfile(str(d))  # local machine only
+            open_folder(d)  # local machine only
             return {"ok": True}
         return None
+
+
+def open_folder(path: Path) -> None:
+    """Show a folder in Explorer (Windows), Finder (macOS) or the file manager (Linux)."""
+    if sys.platform == "win32":
+        os.startfile(str(path))
+        return
+    opener = "open" if sys.platform == "darwin" else "xdg-open"
+    try:
+        subprocess.Popen([opener, str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError as ex:
+        LOG.warning("Could not open the folder %s: %s", path, ex)
 
 
 def _b64(s) -> bytes | None:

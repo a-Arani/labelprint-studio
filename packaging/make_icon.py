@@ -1,4 +1,5 @@
-"""Draws the app icon (app/icon.ico) from the same design as web/logo.svg. Needs Pillow; only used when the icon changes."""
+"""Draws the app icons (app/icon.ico for Windows, app/icon.icns for macOS) from the same design as web/logo.svg.
+Needs Pillow; only used when the icon changes."""
 from pathlib import Path
 
 from PIL import Image, ImageDraw
@@ -38,4 +39,8 @@ if __name__ == "__main__":
     big = draw()
     sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256]
     big.resize((256, 256), Image.LANCZOS).save(OUT, sizes=[(s, s) for s in sizes])
+    # macOS: the icon sits on a transparent square with some margin, as Apple's app icons do
+    mac = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    mac.paste(big.resize((int(S * 0.8),) * 2, Image.LANCZOS), (int(S * 0.1),) * 2)
+    mac.save(OUT.with_suffix(".icns"))
     print(OUT)

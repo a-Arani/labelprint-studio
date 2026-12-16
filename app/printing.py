@@ -2,23 +2,34 @@
 
 Every method takes 1-bit images (row by row, most significant bit first, 1 = black) that the
 browser rendered at the printer's dpi. Three methods:
-  - tspl   : TSPL commands with BITMAP, sent to the Windows spooler as RAW data
-  - driver : ordinary printing through the Windows driver (GDI) with a custom paper size
+  - tspl   : TSPL commands with BITMAP, sent to the system spooler as RAW data
+  - driver : ordinary printing through the printer's driver with a custom paper size
   - network: TSPL sent to the printer's IP address on port 9100
+
+The spooler is the Windows print spooler (winspool/GDI) on Windows, and CUPS (lp/lpstat) on macOS
+and Linux. On CUPS, "driver" printing sends a PDF whose pages are exactly the label size.
 """
 from __future__ import annotations
 
 import ctypes
+import os
 import re
+import shlex
+import shutil
 import socket
 import struct
+import subprocess
 import sys
+import tempfile
+import zlib
 from ctypes import wintypes
 
 from .errors import AppError
 from .logs import LOG
 
 IS_WIN = sys.platform == "win32"
+# CUPS: the printing system of macOS (and Linux); its command-line tools are always there on a Mac
+IS_CUPS = not IS_WIN and shutil.which("lp") is not None and shutil.which("lpstat") is not None
 
 
 class PrintError(AppError):
@@ -199,6 +210,142 @@ def decode_tspl_bitmaps(job: bytes) -> list[tuple[int, int, bytes]]:
         pos = m.end() + wb * h
 
 
+# ---------------------------------------------------------------- CUPS (macOS, Linux)
+def _cups(args: list[str], data: bytes | None = None, timeout: float = 60) -> str:
+    """Run a CUPS tool in English (its messages are parsed) and return its output."""
+    env = {**os.environ, "LANG": "C", "LC_ALL": "C"}
+    try:
+        r = subprocess.run(args, input=data, capture_output=True, timeout=timeout, env=env)
+    except (OSError, subprocess.SubprocessError) as ex:
+        raise PrintError("print.start_failed", "Could not start the print job (error {code})", code=str(ex))
+    if r.returncode != 0:
+        msg = (r.stderr or r.stdout).decode("utf-8", "replace").strip()
+        raise PrintError("print.start_failed", "Could not start the print job (error {code})", code=msg or r.returncode)
+    return r.stdout.decode("utf-8", "replace")
+
+
+def _cups_quiet(args: list[str]) -> str:
+    try:
+        return _cups(args, timeout=20)
+    except PrintError:
+        return ""
+
+
+def cups_list_printers() -> dict:
+    names = [ln.strip() for ln in _cups_quiet(["lpstat", "-e"]).splitlines() if ln.strip()]
+    if not names:  # older CUPS without -e
+        names = [m.group(1) for m in re.finditer(r"^printer (\S+)", _cups_quiet(["lpstat", "-p"]), re.M)]
+    ports = {m.group(1): m.group(2).strip()
+             for m in re.finditer(r"^device for (\S+):\s*(.*)$", _cups_quiet(["lpstat", "-v"]), re.M)}
+    m = re.search(r"system default destination:\s*(\S+)", _cups_quiet(["lpstat", "-d"]))
+    printers = []
+    for n in names:
+        opts = _lpoptions(n)
+        printers.append({"name": n, "driver": opts.get("printer-make-and-model", ""), "port": ports.get(n, ""),
+                         "description": opts.get("printer-info", "")})
+    return {"printers": printers, "default": m.group(1) if m else None}
+
+
+def _lpoptions(printer: str) -> dict:
+    out = _cups_quiet(["lpoptions", "-p", printer])
+    try:
+        parts = shlex.split(out)
+    except ValueError:
+        return {}
+    return dict(p.split("=", 1) for p in parts if "=" in p)
+
+
+def cups_send_raw(printer: str, data: bytes, job_name: str = "Label") -> int:
+    """TSPL straight to the printer: CUPS passes "raw" jobs on without any driver."""
+    _cups(["lp", "-d", printer, "-t", job_name, "-o", "raw", "-"], data)
+    return len(data)
+
+
+def cups_printer_caps(printer: str) -> dict:
+    """The resolution the driver is set to (its PPD's Resolution option), when it has one."""
+    for line in _cups_quiet(["lpoptions", "-p", printer, "-l"]).splitlines():
+        key = line.split(":", 1)[0].split("/", 1)[0].strip().lower()
+        if key not in ("resolution", "cmresolution", "setresolution") or ":" not in line:
+            continue
+        values = line.split(":", 1)[1].split()
+        chosen = next((v[1:] for v in values if v.startswith("*")), values[0] if values else "")
+        m = re.match(r"(\d+)(?:x(\d+))?", chosen)
+        if m:
+            x = int(m.group(1))
+            return {"dpiX": x, "dpiY": int(m.group(2) or x)}
+    return {}
+
+
+def label_pdf(pages: list[dict], dpi: float) -> bytes:
+    """A PDF with one page per label (and per copy), each exactly the size of the 1-bit image at `dpi`."""
+    objs: list[bytes] = []
+
+    def add(b: bytes) -> int:
+        objs.append(b)
+        return len(objs)
+
+    kids = []
+    add(b"")  # 1: catalog, filled in last
+    add(b"")  # 2: pages
+    for pg in pages:
+        w, h = pg["w"], pg["h"]
+        wb = (w + 7) // 8
+        if len(pg["bits"]) != wb * h:
+            raise PrintError("print.bad_bitmap", "The image data has the wrong size")
+        data = zlib.compress(pg["bits"], 6)
+        # 1-bit grey: with Decode [1 0], a 1 bit is black, just as in the label's own bitmap
+        img = add(b"<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceGray "
+                  b"/BitsPerComponent 1 /Decode [1 0] /Interpolate false /Filter /FlateDecode /Length %d >>\nstream\n"
+                  % (w, h, len(data)) + data + b"\nendstream")
+        pw, ph = w * 72.0 / dpi, h * 72.0 / dpi
+        content = b"q %.4f 0 0 %.4f 0 0 cm /Im0 Do Q" % (pw, ph)
+        cs = add(b"<< /Length %d >>\nstream\n" % len(content) + content + b"\nendstream")
+        for _ in range(max(1, int(pg.get("copies", 1)))):
+            kids.append(add(b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %.4f %.4f] "
+                            b"/Resources << /XObject << /Im0 %d 0 R >> >> /Contents %d 0 R >>" % (pw, ph, img, cs)))
+    objs[0] = b"<< /Type /Catalog /Pages 2 0 R >>"
+    objs[1] = b"<< /Type /Pages /Count %d /Kids [%s] >>" % (len(kids), b" ".join(b"%d 0 R" % k for k in kids))
+    out = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
+    offsets = []
+    for i, body in enumerate(objs, 1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n" % i + body + b"\nendobj\n"
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1)
+    out += b"".join(b"%010d 00000 n \n" % o for o in offsets)
+    out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, xref)
+    return bytes(out)
+
+
+def cups_print_pdf(printer: str, pages: list[dict], s: dict, job_name: str = "Label",
+                   output_file: str | None = None) -> int:
+    """Print through the CUPS driver: a PDF of label-sized pages, on a custom paper of that size, unscaled."""
+    if not pages:
+        raise PrintError("print.nothing", "Nothing to print")
+    dpi = float(s.get("dpi", 203))
+    pdf = label_pdf(pages, dpi)
+    count = sum(max(1, int(pg.get("copies", 1))) for pg in pages)
+    if output_file:
+        with open(output_file, "wb") as fh:
+            fh.write(pdf)
+        return count
+    w_mm = pages[0]["w"] * 25.4 / dpi
+    h_mm = pages[0]["h"] * 25.4 / dpi
+    LOG.info("CUPS driver '%s': paper=%.1fx%.1f mm pages=%d", printer, w_mm, h_mm, count)
+    fd, path = tempfile.mkstemp(suffix=".pdf", prefix="label-")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(pdf)
+        _cups(["lp", "-d", printer, "-t", job_name, "-o", f"media=Custom.{w_mm:.2f}x{h_mm:.2f}mm",
+               "-o", "print-scaling=none", "-o", "fit-to-page=false", path])
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+    return count
+
+
 # ---------------------------------------------------------------- Windows
 if IS_WIN:
     winspool = ctypes.WinDLL("winspool.drv", use_last_error=True)
@@ -267,6 +414,8 @@ LOGPIXELSX, LOGPIXELSY, PHYSICALOFFSETX, PHYSICALOFFSETY = 88, 90, 112, 113
 
 
 def list_printers() -> dict:
+    if IS_CUPS:
+        return cups_list_printers()
     if not IS_WIN:
         return {"printers": [], "default": None}
     flags = PRINTER_ENUM_LOCAL | PRINTER_ENUM_CONNECTIONS
@@ -314,6 +463,8 @@ def _open(name: str):
 
 
 def send_raw(printer: str, data: bytes, job_name: str = "Label") -> int:
+    if IS_CUPS:
+        return cups_send_raw(printer, data, job_name)
     if not IS_WIN:
         raise PrintError("print.windows_only", "Printing is only available on Windows")
     h = _open(printer)
@@ -367,6 +518,8 @@ def _devmode(h, printer: str, w_mm: float | None, h_mm: float | None):
 
 def printer_caps(printer: str) -> dict:
     """The driver's real dpi, so images can be rendered at exactly that resolution."""
+    if IS_CUPS:
+        return cups_printer_caps(printer)
     if not IS_WIN:
         return {}
     h = _open(printer)
@@ -393,7 +546,9 @@ def _bitmapinfo(w: int, h: int) -> ctypes.Array:
 
 def print_gdi(printer: str, pages: list[dict], s: dict, job_name: str = "Label",
               output_file: str | None = None) -> int:
-    """Print through the Windows driver; every page has the exact label (row) size."""
+    """Print through the printer's driver; every page has the exact label (row) size."""
+    if IS_CUPS:
+        return cups_print_pdf(printer, pages, s, job_name, output_file)
     if not IS_WIN:
         raise PrintError("print.windows_only", "Printing is only available on Windows")
     if not pages:

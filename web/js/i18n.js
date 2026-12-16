@@ -53,8 +53,18 @@ export function has(key) {
   return key in dict || key in fallback;
 }
 
+// On a Mac the shortcuts use the command key (the app accepts Ctrl and ⌘ alike) and the printing system is macOS's own
+export const IS_MAC = /Mac/i.test(navigator.platform || navigator.userAgent || '');
+
+function forPlatform(s) {
+  if (!IS_MAC) return s;
+  // \u2318 is the command key; the last pattern is "Windows" in Persian and in Arabic
+  return s.replace(/Ctrl\+/g, '\u2318').replace(/\bWindows\b/g, 'macOS')
+    .replace(/\u0648\u06cc\u0646\u062f\u0648\u0632|\u0648\u064a\u0646\u062f\u0648\u0632/g, 'macOS');
+}
+
 function fill(key, params, isolate) {
-  let s = dict[key] ?? fallback[key] ?? key;
+  let s = forPlatform(dict[key] ?? fallback[key] ?? key);
   if (params) s = s.replace(/\{(\w+)\}/g, (m, k) => (k in params ? (isolate ? `\u2068${params[k]}\u2069` : String(params[k])) : m));
   return s;
 }
