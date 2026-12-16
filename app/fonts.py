@@ -1,4 +1,4 @@
-"""Installed Windows fonts.
+"""Installed fonts (Windows, macOS and Linux).
 
 Family names are read from each font's own `name` table, so they match what Word and the
 browser use. The `cmap` table tells whether a font covers Arabic-script (Persian/Arabic/Urdu)
@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import struct
+import sys
 import threading
 from pathlib import Path
 
@@ -17,6 +18,11 @@ except ImportError:  # not Windows (tests)
     winreg = None
 
 FONT_EXT = {".ttf", ".otf", ".ttc"}
+# Where fonts live on macOS (system, all users, this user) and on Linux
+MAC_FONT_DIRS = ("/System/Library/Fonts", "/System/Library/Fonts/Supplemental", "/Library/Fonts",
+                 os.path.expanduser("~/Library/Fonts"))
+LINUX_FONT_DIRS = ("/usr/share/fonts", "/usr/local/share/fonts", os.path.expanduser("~/.local/share/fonts"),
+                   os.path.expanduser("~/.fonts"))
 _REG_KEY = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts"
 ARABIC_PROBE = (0x0627, 0x06A9)   # alef, keheh
 CJK_PROBE = (0x4E2D, 0x6587)      # 中, 文
@@ -156,6 +162,12 @@ def _font_files() -> list[str]:
         if os.path.isdir(d):
             for name in os.listdir(d):
                 add(os.path.join(d, name))
+    if sys.platform != "win32":
+        # macOS and Linux keep fonts in folders (and sub-folders) instead of a registry
+        for d in (MAC_FONT_DIRS if sys.platform == "darwin" else LINUX_FONT_DIRS):
+            for folder, _dirs, names in os.walk(d):
+                for name in sorted(names):
+                    add(os.path.join(folder, name))
     return files
 
 

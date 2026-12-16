@@ -196,6 +196,17 @@ You do **not** need to install Python or anything else; everything is included.
 
 > If Windows shows *"Windows protected your PC"*, click **More info → Run anyway**. This appears for downloaded programs that are not code-signed.
 
+### Install on a Mac
+
+Works on macOS 11 (Big Sur) or newer, on Apple Silicon (M1/M2/M3/M4) and Intel Macs. Needs Google Chrome or Microsoft Edge for the app window (otherwise it opens in Safari).
+
+1. Download **`LabelPrintStudio-v…-macos-arm64.zip`** (Apple Silicon) or **`…-macos-x86_64.zip`** (Intel) from the latest release, and double-click it.
+2. Drag **LabelPrint Studio.app** into **Applications**.
+3. The first time, **right-click the app → Open → Open** (the app is not signed by Apple, so macOS asks once).
+4. Add your printer in **System Settings → Printers & Scanners**. For a TSC/TSPL printer over USB any driver works (for example *Generic PostScript Printer*): with **Direct (TSPL)** the labels go to the printer as raw TSPL. **macOS driver** prints through the driver with pages the exact size of the label. **Network (IP)** needs no setup at all.
+
+On a Mac, labels are stored in `~/Library/Application Support/LabelPrintStudio/data`, so replacing the app with a newer version keeps them. Shortcuts use ⌘ instead of Ctrl.
+
 ### Update to a new version
 
 Close the app, download and extract the new zip, then copy the folders `app`, `web`, `python`, the file `run.py` and the `.bat` files over your installation folder. Your `data` folder (labels, settings, print history) stays untouched.
@@ -302,23 +313,24 @@ labelprint-studio/
 │   ├── i18n/               Translations (10 languages)
 │   └── vendor/             JsBarcode and QR code generator
 ├── tests/                  Automated tests (pytest, Playwright)
-├── packaging/              Files for the Windows download
-└── build_package.ps1       Builds the Windows zip
+├── packaging/              Files for the Windows download (macos/: the Mac app bundle)
+├── build_package.ps1       Builds the Windows zip
+└── build_package_mac.sh    Builds the Mac app (.app, zipped) for Apple Silicon and Intel
 ```
 
 ### Run from source
 
-Requires Windows 10/11 and [Python](https://www.python.org/downloads/) 3.10 or newer. No other packages are needed.
+Requires Windows 10/11 or macOS 11+, and [Python](https://www.python.org/downloads/) 3.10 or newer. No other packages are needed. (On a Mac, Apple's own `python3` is 3.9 — install Python from python.org or Homebrew. `packaging/macos/LabelPrint Studio.command` finds a suitable Python and starts the app with a double-click.)
 
 ```bash
 git clone https://github.com/a-Arani/labelprint-studio.git
 cd labelprint-studio
-python run.py
+python run.py          # on a Mac: python3 run.py
 ```
 
 Or click the green **Code → Download ZIP** button on this page, extract it and run `python run.py` in that folder.
 
-Run the tests with `pip install -r requirements-dev.txt` and `python -m pytest -q`, and build the Windows package with `./build_package.ps1`. More in [CONTRIBUTING.md](CONTRIBUTING.md).
+Run the tests with `pip install -r requirements-dev.txt` and `python -m pytest -q`, and build the Windows package with `./build_package.ps1` or, on a Mac, the Mac app with `./build_package_mac.sh` (`all` builds both Apple Silicon and Intel). More in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ### Where your labels are stored
 

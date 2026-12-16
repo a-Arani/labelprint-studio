@@ -7,7 +7,7 @@ from __future__ import annotations
 
 
 class AppError(Exception):
-    def __init__(self, code: str, message: str, **params):
+    def __init__(self, code: str, message: str, /, **params):  # "/": a message may have a {code} of its own
         super().__init__(message.format(**params) if params else message)
         self.code = code
         self.params = params

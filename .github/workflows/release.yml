@@ -1,6 +1,6 @@
 name: Release
 
-# Push a tag such as v2.0.0 to build the Windows package and publish it as a GitHub release
+# Push a tag such as v2.0.0 to build the Windows and macOS packages and publish them as a GitHub release
 on:
   push:
     tags: ["v*"]
@@ -33,3 +33,25 @@ jobs:
         with:
           files: dist/LabelPrintStudio-*-win64.zip
           generate_release_notes: true
+
+  macos-package:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run tests
+        run: |
+          python -m pip install -r requirements-dev.txt
+          python -m pytest -q
+      - name: Check the tag matches the app version
+        run: |
+          version="$(sed -n 's/^VERSION = "\([0-9.]*\)"/\1/p' app/meta.py)"
+          [ "v$version" = "${{ github.ref_name }}" ] || { echo "Tag does not match VERSION $version"; exit 1; }
+      - name: Build packages (Apple Silicon and Intel)
+        run: ./build_package_mac.sh all
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/LabelPrintStudio-*-macos-*.zip

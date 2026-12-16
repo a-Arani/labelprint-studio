@@ -6,7 +6,7 @@ VERSION = "2.3.0"
 AUTHOR = "Amirhossein Arani"
 REPO_URL = "https://github.com/a-Arani/labelprint-studio"
 LICENSE = "MIT"
-DESCRIPTION = "Design and print labels on thermal printers (TSC/TSPL) and any Windows printer - free and multilingual"
+DESCRIPTION = "Design and print labels on thermal printers (TSC/TSPL) and any printer on Windows or macOS - free and multilingual"
 
 
 def as_dict() -> dict:

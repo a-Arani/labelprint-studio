@@ -3,6 +3,20 @@
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- **macOS support.** LabelPrint Studio runs on macOS 11 or newer (Apple Silicon and Intel), as *LabelPrint Studio.app* with its own Python (`build_package_mac.sh`), or from source with `python3 run.py`.
+  - Printing goes through CUPS, the Mac's printing system: **Direct (TSPL)** sends raw TSPL to the printer (`lp -o raw`); the **driver** method sends a PDF whose pages are exactly the label size, unscaled, on a custom paper of that size; the driver's resolution is read from its settings. **Network (IP)** works as before.
+  - The app window opens in Google Chrome, Microsoft Edge, Chromium or Brave in app mode, with its own profile; *Stop LabelPrint Studio* and the launcher find and stop the app's processes with `ps`, `lsof` and signals.
+  - Fonts are read from the macOS font folders; *Open data folder* and the diagnostics file open in Finder.
+  - Labels and settings of the Mac app live in `~/Library/Application Support/LabelPrintStudio/data`, outside the app, so updates never touch them.
+  - On a Mac, tooltips show ⌘ instead of Ctrl, ⌘-click selects several items and ⌘ + scroll zooms; "Windows" in the interface reads "macOS".
+- Tests run on macOS as well as Windows; a tagged release also builds the two Mac packages.
+
+### Fixed
+- A print error whose message carries the system's error code ("Could not start the print job (error …)") crashed instead of being shown.
+
 ## [2.3.0] - 2026-10-28
 
 ### Added
